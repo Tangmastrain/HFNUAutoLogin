@@ -102,6 +102,27 @@ internal static class AppIcon
     }
 
     /// <summary>
+    /// 窗口图标（任务栏按钮 / Alt+Tab / 对话框标题栏用）。
+    /// ⚠️ WinForms 的 Form.Icon 默认是 null —— 不设置时任务栏显示的是系统默认图标，
+    /// 而不是 exe 的 ApplicationIcon（后者只决定资源管理器里的文件图标）。
+    /// 取嵌入的 app.ico，按系统大图标尺寸取帧（v3.0.2 修「任务栏图标不对」）。
+    /// </summary>
+    internal static Icon? WindowIcon()
+    {
+        try
+        {
+            using var st = typeof(AppIcon).Assembly.GetManifestResourceStream(ResName);
+            if (st is null) return null;
+            return new Icon(st, SystemInformation.IconSize);
+        }
+        catch (Exception ex)
+        {
+            Logger.Instance.Warn("图标：窗口图标加载失败：" + ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>
     /// 以托盘基准尺寸的裸校徽为底，右下角绘制带 1px 白色描边的状态圆点，返回新的 Icon 副本。
     /// </summary>
     private static Icon Tint(Color dot)

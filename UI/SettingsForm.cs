@@ -46,6 +46,7 @@ public sealed class SettingsForm : Form
         ClientSize = new Size(480, 430);
         Font = new Font("Microsoft YaHei UI", 9.75F);
         BackColor = UiTheme.Background;
+        try { Icon = AppIcon.WindowIcon(); } catch { } // v3.0.2：标题栏图标（与主窗口一致）
 
         var cfg = _cfgStore.Load();
         _txtHost.Text = cfg.PortalHost;

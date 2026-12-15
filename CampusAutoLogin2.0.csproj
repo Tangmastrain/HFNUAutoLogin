@@ -2,17 +2,23 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <!-- v3.0.2：原为 net8.0-windows10.0.19041.0 —— 它会引入整个 Windows SDK 投影
+         （Microsoft.Windows.SDK.NET.dll 约 23.7MB），而该投影只被「自动开热点」的 WinRT 调用用到。
+         热点改为调用系统自带 PowerShell 的 WinRT 支持后不再需要，TFM 退回 net8.0-windows。 -->
+    <TargetFramework>net8.0-windows</TargetFramework>
     <!-- 高分辨率适配：PerMonitorV2 逐显示器 DPI 感知，配合 app.manifest 的 dpiAwareness 声明。
          各窗体 AutoScaleMode.Dpi 按实际 DPI 缩放，高分屏不再被 DWM 位图拉伸模糊。 -->
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <!-- v3.0.2：原 SupportedOSPlatformVersion=10.0.17763.0 会要求 TargetPlatformVersion≥10
+         → 又把 Windows SDK 投影引回来。net8.0-windows 的默认 TPV 7.0 即可（只是 CA1416 分析器用）。
+         最低系统仍是 Win10 1809：app.manifest supportedOS + README 说明为准。 -->
+    <SupportedOSPlatformVersion>7.0</SupportedOSPlatformVersion>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>HFNUautologin</AssemblyName>
     <RootNamespace>CampusAutoLogin</RootNamespace>
-    <Version>3.0.1</Version>
+    <Version>3.0.2</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <!-- v2.0.4：以管理员身份运行的清单直接编译进 exe（替代绑定路径的注册表 RUNASADMIN） -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -33,5 +39,25 @@
     <!-- 校徽图标：同时作为 exe 图标与托盘底图（按需取指定尺寸帧） -->
     <EmbeddedResource Include="app.ico" LogicalName="CampusAutoLogin.app.ico" />
   </ItemGroup>
+
+  <!-- ============================================================================================
+       v3.0.2 自包含发行版瘦身（78.4MB → 47.9MB）：
+       UseWindowsForms 的 WindowsDesktop 运行时包会把整个 WPF 一起打进来（约 45MB，本项目不用 WPF）。
+       WindowsDesktop 的 RuntimeList.xml 没有 Profile 过滤（dotnet/sdk#4078：WinForms 自包含总是
+       带上 WPF 程序集），所以这里在单文件打包前，把下面这些「WPF 专用」程序集从 FilesToBundle 剔除。
+       本文件清单取自 WindowsDesktop 8.0.34 运行时包（Profile 仅 WPF 的 + WPF 原生库）。
+       ============================================================================================ -->
+  <PropertyGroup>
+    <_WpfOnlyFileNames>;D3DCompiler_47_cor3;DirectWriteForwarder;PenImc_cor3;PresentationCore;PresentationFramework-SystemCore;PresentationFramework-SystemData;PresentationFramework-SystemDrawing;PresentationFramework-SystemXml;PresentationFramework-SystemXmlLinq;PresentationFramework.Aero;PresentationFramework.Aero2;PresentationFramework.AeroLite;PresentationFramework.Classic;PresentationFramework;PresentationFramework.Luna;PresentationFramework.Royale;PresentationNative_cor3;PresentationUI;ReachFramework;System.Printing;System.Windows.Controls.Ribbon;System.Windows.Input.Manipulations;System.Windows.Presentation;System.Xaml;UIAutomationClient;UIAutomationClientSideProviders;UIAutomationProvider;UIAutomationTypes;vcruntime140_cor3;WindowsBase;WindowsFormsIntegration;wpfgfx_cor3;</_WpfOnlyFileNames>
+    <!-- 运行时用不到、只有设计器/调试器才会用到的程序集（减少 ~11MB）。 -->
+    <_NonRuntimeFileNames>;System.Windows.Forms.Design;System.Windows.Forms.Design.Editors;System.Design;System.Drawing.Design;Microsoft.DiaSymReader.Native.amd64;mscordaccore;mscordbi;</_NonRuntimeFileNames>
+  </PropertyGroup>
+
+  <Target Name="RemoveWpfFromSingleFileBundle" AfterTargets="_ComputeFilesToBundle" BeforeTargets="PrepareForBundle" Condition="'$(PublishSingleFile)' == 'true'">
+    <ItemGroup>
+      <_FilesToBundle Remove="@(_FilesToBundle)" Condition="$(_WpfOnlyFileNames.Contains(';%(Filename);'))" />
+      <_FilesToBundle Remove="@(_FilesToBundle)" Condition="$(_NonRuntimeFileNames.Contains(';%(Filename);')) or $([System.String]::Copy('%(Filename)').StartsWith('mscordaccore_amd64_'))" />
+    </ItemGroup>
+  </Target>
 
 </Project>

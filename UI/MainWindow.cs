@@ -134,6 +134,9 @@ public sealed class MainWindow : Form
         Font = new Font("Microsoft YaHei UI", 9.75F);
         BackColor = Color.White;
         ShowInTaskbar = true;
+        // v3.0.2：WinForms 的 Form.Icon 默认 null → 任务栏显示系统默认图标（不是 exe 的 ApplicationIcon）。
+        // 显式把嵌入的校徽设为窗口图标（任务栏 / Alt+Tab）。
+        try { Icon = AppIcon.WindowIcon(); } catch { }
 
         UiTheme.ApplyDarkButton(_btnLogin);
         UiTheme.ApplyDarkButton(_btnLogout);

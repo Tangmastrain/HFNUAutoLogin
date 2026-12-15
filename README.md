@@ -43,7 +43,7 @@
 
 | 文件 | 大小 | 说明 |
 |---|---|---|
-| `HFNUautologin.exe` | ~75 MB | **自包含单文件版**，免运行时，双击即用 |
+| `HFNUautologin.exe` | ~48 MB | **自包含单文件版**，免运行时，双击即用 |
 
 > 系统要求：Windows 10 1809 (build 17763) 或更高。运行时已打包进 exe，**无需安装 .NET**。
 
@@ -85,7 +85,7 @@
 ## 从源码构建
 
 ```bash
-# 自包含单文件版（约 75 MB，免运行时；发布到 Releases 即此版本）
+# 自包含单文件版（约 48 MB，免运行时；发布到 Releases 即此版本）
 dotnet publish CampusAutoLogin2.0.csproj \
   -c Release -r win-x64 --self-contained true \
   -p:PublishSingleFile=true \
@@ -99,7 +99,8 @@ dotnet publish CampusAutoLogin2.0.csproj \
 
 需要 .NET 8 SDK。
 
-> 自包含单文件版务必带 `-p:EnableCompressionInSingleFile=true`，否则体积会从 ~75 MB 涨到 ~180 MB。
+> 自包含单文件版务必带 `-p:EnableCompressionInSingleFile=true`，否则体积会从 ~48 MB 涨到 ~130 MB。
+> 自包含单文件中的 WPF / 设计器 / 调试程序集剔除由 csproj 的 `RemoveWpfFromSingleFileBundle` 目标完成（v3.0.2 起）。
 
 ---
 
@@ -125,6 +126,18 @@ dotnet publish CampusAutoLogin2.0.csproj \
 ---
 
 ## 更新记录
+
+### v3.0.2 — 发行版瘦身 + 修任务栏图标
+
+- **自包含单文件 78.4 MB → 47.9 MB**（功能不变）：
+  - 剔除 `UseWindowsForms` 自带但本项目不用的 **WPF 运行时**（~45 MB）；
+  - 剔除 WinForms 设计器 / 调试器专用程序集（~11 MB）；
+  - 不再引用 **Microsoft.Windows.SDK.NET.dll**（WinRT 投影，23.7 MB）——「自动开启热点」改由
+    系统自带 Windows PowerShell 5.1 的 WinRT 支持完成（同一套 `NetworkOperatorTetheringManager` API）；
+    目标框架 `net8.0-windows10.0.19041.0` → `net8.0-windows`。
+- **修任务栏图标**：`MainWindow` / `SettingsForm` 的 `Form.Icon` 原来没设（WinForms 默认 null →
+  任务栏显示系统默认图标；csproj 的 `ApplicationIcon` 只管资源管理器里的文件图标）。
+  现在显式设为嵌入的 `app.ico`（`AppIcon.WindowIcon()`）。
 
 ### v3.0.1 — 修复「夜间断网后早上 6 点不能自动恢复」
 
