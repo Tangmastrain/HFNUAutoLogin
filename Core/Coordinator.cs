@@ -155,9 +155,9 @@ public sealed class Coordinator : IDisposable
             // 新建的令牌将无法被取消。
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _authCts.Token);
             var authCt = linked.Token;
+            bool oneShot = _runOnce; // 单次执行请求（catch 里也要用 → 提到 try 外）
             try
             {
-                bool oneShot = _runOnce;
                 if (_paused && !oneShot)
                 {
                     if (!_pauseAnnounced)
@@ -173,10 +173,10 @@ public sealed class Coordinator : IDisposable
                 bool online = await ConnMonitor.IsOnlineAsync(ct);
 
                 // 防假在线：部分校园网对连通性探测地址放行/伪造 204，未认证时也会判「在线」。
-                // 已连接 = 真联网 且 AC 未劫持（探测到劫持说明未认证 → 走登录流程）。
+                // 已连接 = 真联网 且 通过认证态确认（劫持特征 或 HTTPS 真外网确认失败 → 走登录流程）。
                 if (online && !await _auth.IsPortalAuthenticatedAsync(authCt))
                 {
-                    _log("CONN 探测通过但检测到 AC 劫持（未认证的假在线），转入登录流程");
+                    _log("CONN 探测通过但未通过认证态确认（AC 劫持 / 无法确认 HTTPS 真外网），转入登录流程");
                     online = false;
                 }
 
@@ -209,7 +209,7 @@ public sealed class Coordinator : IDisposable
                     // 按网络类失败退避重试，不得显示「已连接」
                     if (!await _auth.IsPortalAuthenticatedAsync(authCt))
                     {
-                        _log("AUTH Portal 应答成功但检测到 AC 劫持，按未联网处理");
+                        _log("AUTH Portal 应答成功但未通过认证态确认（AC 劫持 / HTTPS 真外网确认失败），按未联网处理");
                         SetStatus("重试中…");
                         int wait2 = _retry.Next();
                         await CycleEndAsync(oneShot, wait2, ct);
@@ -241,7 +241,17 @@ public sealed class Coordinator : IDisposable
             catch (OperationCanceledException)
             {
                 if (ct.IsCancellationRequested) break; // 程序退出
-                // 否则是 authCt 被注销取消：回到循环顶（此时已暂停），无需处理
+                if (authCt.IsCancellationRequested)
+                    continue; // authCt 被注销取消：回到循环顶（此时已暂停），无需处理
+
+                // 其余 OperationCanceledException 不是「取消」，而是 HttpClient.Timeout
+                // 抛出的 TaskCanceledException（TaskCanceledException 派生自 OperationCanceledException）。
+                // 旧代码把它错当成「注销取消」直接 continue → 不走 _retry.Next() 退避，
+                // 会以 3~8 秒的节奏空转重试、且日志一条都不记（夜间/早上网络半通时表现为「不恢复」）。
+                // 按网络类失败处理：记录 + 指数退避，和普通网络失败同一节奏。
+                _log("ERROR 请求超时，按网络类失败退避重试");
+                SetStatus("重试中…");
+                await CycleEndAsync(oneShot, _retry.Next(), ct);
             }
             catch (Exception ex)
             {

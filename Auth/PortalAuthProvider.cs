@@ -29,10 +29,12 @@ public sealed class PortalAuthProvider : IAuthProvider
     };
 
     // 命中即失败（业务类，不得重试，防止账号锁定）
+    // v3.0.1：「网络错误」是瞬时网络类提示（不是账号类错误），放在这里会被判成业务失败
+    // → 走「登录失败」600 秒休眠，夜间/恢复时段会拖慢自动恢复。已移出，按网络类退避重试。
     private static readonly string[] FailKeys =
     {
         "认证失败", "Authentication failure", "AC认证失败", "REQ_CHALLENGE失败",
-        "参数签名失败", "临时账号上线失败", "网络错误", "密码错误", "账号或密码",
+        "参数签名失败", "临时账号上线失败", "密码错误", "账号或密码",
         "用户不存在", "已欠费", "用户被锁定", "Login failed",
     };
 
@@ -202,8 +204,12 @@ public sealed class PortalAuthProvider : IAuthProvider
     /// 校园网认证态检测：未认证时 AC 会对任意 HTTP 请求 302 劫持到 Portal 页。
     /// 部分校园网对连通性探测地址（generate_204 等）直接放行/伪造 204，导致「只探外网」
     /// 会把未认证误判为已联网 —— 用任意常规站点（百度）的劫持特征兜底区分。
-    /// 返回 false = 检测到劫持（未认证）；true = 未见劫持（已认证，或非校园网环境）。
-    /// 检测异常一律返回 true：辅助检测不得影响主流程。
+    /// 返回 false = 未认证（检测到劫持，或无法确认已认证）；true = 确认真联网。
+    ///
+    /// v3.0.1 修复「早上六点不自动恢复」：旧逻辑「未见劫持特征 / 检测异常 → 直接 return true」
+    /// 是 fail-open —— 夜里断网结束后 AC 不再返回带 wlanuserip 的劫持页（或请求异常），
+    /// 会被当成「已认证」→ 巡检走 online 分支显示「已连接」→ 永远不再尝试登录。
+    /// 现在未见劫持不再直接算已认证，必须再用 HTTPS 真外网确认（AC 伪造不了可信 HTTPS）。
     /// </summary>
     public async Task<bool> IsPortalAuthenticatedAsync(CancellationToken ct)
     {
@@ -218,7 +224,7 @@ public sealed class PortalAuthProvider : IAuthProvider
                 if (ExtractParams(loc).ContainsKey("wlanuserip") ||
                     loc.Contains("eportal", StringComparison.OrdinalIgnoreCase))
                     return false; // 被劫持到 Portal：未认证
-                return true;      // 与 Portal 无关的正常跳转不算劫持
+                // 与 Portal 无关的正常跳转不算劫持 —— 但也不能直接算已认证，落到下面的 HTTPS 确认
             }
             if ((int)resp.StatusCode == 200)
             {
@@ -228,9 +234,14 @@ public sealed class PortalAuthProvider : IAuthProvider
                     return false; // 200 但内容是 Portal 劫持页
             }
         }
-        catch (OperationCanceledException) { throw; }
+        // 只有调用方真的取消才抛；HttpClient.Timeout 的 TaskCanceledException 也是 OCE，
+        // 超时 = 无法确认 → 落到后面的 HTTPS 确认，不能抛出去把循环卡在 OCE 分支里走不到登录。
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { }
-        return true;
+
+        // 未见劫持特征 ≠ 已认证（fail-open 的坑，见上面的注释）。
+        // 用 HTTPS「真外网」确认；拿不到可信 HTTPS 应答 → 未认证 → 走登录流程。
+        return await ConnMonitor.IsRealInternetAsync(ct);
     }
 
     // ------------------------------------------------------------ 动态参数探测

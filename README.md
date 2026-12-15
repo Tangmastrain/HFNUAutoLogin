@@ -121,3 +121,21 @@ dotnet publish CampusAutoLogin2.0.csproj \
 **本工具仅面向合肥师范学院锦绣校区的师生**，用于在已获授权的校园网络内自动完成登录认证。
 
 请在遵守学校网络使用规定的前提下使用。*未经授权，不得用于其他学校或校区的网络。*
+
+---
+
+## 更新记录
+
+### v3.0.1 — 修复「夜间断网后早上 6 点不能自动恢复」
+
+现象：晚上 24:00 学校断网 → 认证失败；次日 6:00 网络恢复后程序不再自动登录，
+界面停在「已连接」但其实没有网。
+
+- `IsPortalAuthenticatedAsync` 原来是 fail-open：**没看到劫持特征（或检测异常）就当「已认证」**。
+  断网恢复后 AC 的应答未必再带 `wlanuserip` 劫持特征 → 误判「已连接」→ 再也不会尝试登录。
+  现在必须再经 `ConnMonitor.IsRealInternetAsync()` 的 **HTTPS 真外网确认**（AC 伪造不了可信 HTTPS）才算已认证；
+  确认不了 → 按未认证处理 → 走登录流程。
+- `Coordinator` 的 `catch (OperationCanceledException)` 曾把 `HttpClient.Timeout` 抛出的
+  `TaskCanceledException` 误当成「注销取消」→ 直接 `continue`，既不退避也不记日志（空转重试）。
+  现按网络类失败处理：记录日志 + 指数退避。
+- `FailKeys` 移除「网络错误」（瞬时网络类提示，不是账号错误）→ 不再误判业务失败、600 秒休眠。
