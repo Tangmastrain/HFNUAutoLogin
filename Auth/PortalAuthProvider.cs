@@ -127,7 +127,8 @@ public sealed class PortalAuthProvider : IAuthProvider
             var bytes = await resp.Content.ReadAsByteArrayAsync(ct);
             text = DecodeBody(resp.Content.Headers.ContentType?.CharSet, bytes);
         }
-        catch (OperationCanceledException) { throw; }
+        // v3.0.3：只有 ct 真取消才上抛；HttpClient.Timeout 的 TaskCanceledException 按普通网络异常处理
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             return AuthResult.NetFail("网络异常：" + ex.Message);
@@ -185,7 +186,7 @@ public sealed class PortalAuthProvider : IAuthProvider
             using var resp = await _plain.SendAsync(req, ct);
             _ = await resp.Content.ReadAsByteArrayAsync(ct);
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             return AuthResult.NetFail("注销请求失败：" + ex.Message);
@@ -267,7 +268,8 @@ public sealed class PortalAuthProvider : IAuthProvider
                     if (p.ContainsKey("wlanuserip")) return p;
                 }
             }
-            catch (OperationCanceledException) { throw; }
+            // v3.0.3：单条 probe 的 HttpClient.Timeout → 换下一个探测地址（别让 LoginAsync 直接抛 OCE）
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch { /* 换下一个探测地址 */ }
         }
         return new Dictionary<string, string>();

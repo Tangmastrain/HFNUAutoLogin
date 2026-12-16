@@ -127,6 +127,22 @@ dotnet publish CampusAutoLogin2.0.csproj \
 
 ## 更新记录
 
+### v3.0.3 — 修复「断网期间探测超时 → 整夜空转，早 6 点也不登录」
+
+12-16 夜里的日志：00:01 起整晚只有 `ERROR 请求超时，按网络类失败退避重试`（间隔 5→10→…→300s），
+再没有 `AUTH ...`，6 点后也没有 `AUTH 登录成功`。
+
+- 原因：`ConnMonitor.IsOnlineAsync()` 里 `HttpClient.Timeout`（3 秒）抛的 `TaskCanceledException`
+  被 `catch (OperationCanceledException) { throw; }` 原样抛到了 `Coordinator` 的超时分支 →
+  只记日志 + 退避，**下一轮又先调 IsOnlineAsync → 又超时**，永远走不到 `LoginAsync`。
+- 修复：探测超时只说明「探测不到」→ **按未联网处理**：
+  `ConnMonitor.IsOnlineAsync()` 的 3s 超时不再向上抛（只有 `ct` 真取消才抛），
+  换备用探测后 `return false` → 正常进入登录流程；
+  `Coordinator` 也兜底：`IsOnlineAsync` 的 OCE 超时 → `online=false` → 继续尝试登录。
+  `PortalAuthProvider` 的同类 catch（LoginAsync / DiscoverAsync / LogoutAsync）也一并改为
+  「只有 ct 取消才抛」——超时按普通网络失败处理（或换下个探测地址）。
+- 超时日志带上阶段：`ERROR 请求超时（CONN 检测 / CONN 认证态确认 / AUTH 登录）…`，便于定位。
+
 ### v3.0.2 — 发行版瘦身 + 修任务栏图标
 
 - **自包含单文件 78.4 MB → 47.9 MB**（功能不变）：

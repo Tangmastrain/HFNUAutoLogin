@@ -156,6 +156,7 @@ public sealed class Coordinator : IDisposable
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _authCts.Token);
             var authCt = linked.Token;
             bool oneShot = _runOnce; // 单次执行请求（catch 里也要用 → 提到 try 外）
+            string stage = "CONN 检测"; // 当前阶段（仅供超时日志定位用，v3.0.3）
             try
             {
                 if (_paused && !oneShot)
@@ -170,7 +171,22 @@ public sealed class Coordinator : IDisposable
                 }
                 _runOnce = false;
 
-                bool online = await ConnMonitor.IsOnlineAsync(ct);
+                // v3.0.3：连通性探测超时（HttpClient.Timeout → TaskCanceledException）不等于「注销取消」。
+                // 断网夜里探测地址可能整夜超时 —— 若让它冒到外层 catch 只做退避，就会永远卡在
+                // 「IsOnlineAsync 超时 → 退避 → 再超时」，永远走不到 LoginAsync。
+                // 超时只说明「探测不到」→ 按未联网处理，继续走登录流程（能否登录由 Portal 判定）。
+                bool online;
+                try
+                {
+                    online = await ConnMonitor.IsOnlineAsync(ct);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested && !authCt.IsCancellationRequested)
+                {
+                    _log("CONN 连通性探测超时，按未联网处理，继续尝试登录");
+                    online = false;
+                }
+
+                stage = "CONN 认证态确认";
 
                 // 防假在线：部分校园网对连通性探测地址放行/伪造 204，未认证时也会判「在线」。
                 // 已连接 = 真联网 且 通过认证态确认（劫持特征 或 HTTPS 真外网确认失败 → 走登录流程）。
@@ -200,6 +216,7 @@ public sealed class Coordinator : IDisposable
                 }
 
                 SetStatus("正在登录…");
+                stage = "AUTH 登录";
                 var r = await _auth.LoginAsync(cred, authCt);
                 _log(r.Success ? $"AUTH 登录成功" : $"AUTH 失败[{r.FailureKind}] {r.Message}");
 
@@ -249,7 +266,7 @@ public sealed class Coordinator : IDisposable
                 // 旧代码把它错当成「注销取消」直接 continue → 不走 _retry.Next() 退避，
                 // 会以 3~8 秒的节奏空转重试、且日志一条都不记（夜间/早上网络半通时表现为「不恢复」）。
                 // 按网络类失败处理：记录 + 指数退避，和普通网络失败同一节奏。
-                _log("ERROR 请求超时，按网络类失败退避重试");
+                _log($"ERROR 请求超时（{stage}），按网络类失败退避重试");
                 SetStatus("重试中…");
                 await CycleEndAsync(oneShot, _retry.Next(), ct);
             }
