@@ -124,6 +124,9 @@ public sealed class PortalAuthProvider : IAuthProvider
         try
         {
             using var resp = await _plain.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode)
+                return AuthResult.NetFail($"登录请求失败（HTTP {(int)resp.StatusCode}）");
+
             var bytes = await resp.Content.ReadAsByteArrayAsync(ct);
             text = DecodeBody(resp.Content.Headers.ContentType?.CharSet, bytes);
         }
@@ -144,7 +147,7 @@ public sealed class PortalAuthProvider : IAuthProvider
         if (await ConnMonitor.IsOnlineAsync(ct))
             return AuthResult.Ok(ok == true ? "登录成功" : "登录成功（连通性验证通过）");
 
-        // P2 修复：消息不得携带响应片段（片段可能含敏感字段，随 Coordinator 日志落盘）
+        // 响应可能包含敏感字段，错误文案只显示判定结果。
         return AuthResult.NetFail(ok == true
             ? "Portal 已应答成功，但外网仍不通"
             : "登录后仍未联网");
@@ -184,6 +187,9 @@ public sealed class PortalAuthProvider : IAuthProvider
         try
         {
             using var resp = await _plain.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode)
+                return AuthResult.NetFail($"注销请求失败（HTTP {(int)resp.StatusCode}）");
+
             _ = await resp.Content.ReadAsByteArrayAsync(ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

@@ -61,7 +61,7 @@ internal static class UiTheme
         btn.FlatAppearance.MouseDownBackColor = PrimaryDark;
     }
 
-    /// <summary>次操作按钮（取消 / 测试登录 / 打开日志）：白底浅描边，Hover 浅蓝。</summary>
+    /// <summary>次操作按钮：白底浅描边，悬停时显示浅蓝色。</summary>
     public static void ApplySecondary(Button btn)
     {
         btn.FlatStyle = FlatStyle.Flat;

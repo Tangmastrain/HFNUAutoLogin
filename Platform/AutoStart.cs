@@ -15,7 +15,7 @@ namespace CampusAutoLogin.Platform;
 ///
 /// v2.0.3：移除「升级迁移」专用判定 NeedsBootMigration()。该判定要求「已有登录轨道、只差开机轨道」，
 /// 三条轨道被外部整体清除时返回 false，导致开机自启静默失效（2026-10-16 实测：任务被清、
-/// config 仍为 true、启动无任何补装动作、日志零记录）。现由调用方以 IsInstalled() 全程自检。
+/// config 仍为 true、启动无任何补装动作）。现由调用方以 IsInstalled() 全程自检。
 /// </summary>
 public static class AutoStart
 {
@@ -53,10 +53,6 @@ public static class AutoStart
             Run($"/Create /TN \"{BootTaskName}\" /TR \"\\\"{exe}\\\" --boot \\\"{dataDir}\\\"\" /SC ONSTART /RU SYSTEM /RL HIGHEST /DELAY {delay} /F") ||
             Run($"/Create /TN \"{BootTaskName}\" /TR \"\\\"{exe}\\\" --boot \\\"{dataDir}\\\"\" /SC ONSTART /RU SYSTEM /RL HIGHEST /F");
         BootTrackInstalled = bootOk;
-        if (bootOk)
-            Logger.Instance.Info($"AUTOSTART 开机轨道安装成功：任务={BootTaskName}，ONSTART/SYSTEM，延迟={delay}");
-        else
-            Logger.Instance.Info("AUTOSTART 开机轨道安装失败（非管理员环境预期内），回退为登录后运行");
 
         // ---- 轨道②③：登录任务 + Run 键回退（原 v1.1 双轨，逐级降级：/RL HIGHEST → 无 /RL → 无 /DELAY）----
         bool logonOk =
@@ -64,44 +60,24 @@ public static class AutoStart
             Run($"/Create /TN \"{LogonTaskName}\" /TR \"\\\"{exe}\\\"\" /SC ONLOGON /DELAY {delay} /F") ||
             Run($"/Create /TN \"{LogonTaskName}\" /TR \"\\\"{exe}\\\"\" /SC ONLOGON /F");
         if (logonOk)
-        {
             RemoveRunKey(); // 清理可能残留的回退注册项，避免多轨并存重复启动
-            Logger.Instance.Info($"AUTOSTART 登录轨道安装成功：任务={LogonTaskName}，延迟={delay}");
-        }
         else
-        {
-            Logger.Instance.Info("AUTOSTART 登录任务创建失败（非管理员环境常见），回退到注册表 Run 键");
-            if (WriteRunKey(exe))
-                Logger.Instance.Info($"AUTOSTART 登录轨道安装成功：注册表Run键(HKCU\\{RunKeyPath}\\{RunValueName})");
-        }
+            WriteRunKey(exe);
 
-        bool anyOk = bootOk || logonOk || RunKeyExists();
-        if (!anyOk)
-            Logger.Instance.Warn("AUTOSTART 安装失败：开机任务、登录任务与注册表 Run 键均不可用");
-        return anyOk;
+        return bootOk || logonOk || RunKeyExists();
     }
 
     /// <summary>三轨都清理；schtasks 删除失败不视为错误（可能本来就无权限创建过）。</summary>
     public static bool Uninstall()
     {
-        bool bootDeleted = Run($"/Delete /TN \"{BootTaskName}\" /F");
-        if (!bootDeleted)
-            Logger.Instance.Info("AUTOSTART 开机任务删除失败或不存在（忽略）");
+        Run($"/Delete /TN \"{BootTaskName}\" /F");
         BootTrackInstalled = false;
 
-        bool taskDeleted = Run($"/Delete /TN \"{LogonTaskName}\" /F");
-        if (!taskDeleted)
-            Logger.Instance.Info("AUTOSTART 登录任务删除失败或不存在（忽略）");
-
-        bool runRemoved = RemoveRunKey();
-        if (!runRemoved)
-            Logger.Instance.Warn("AUTOSTART 注册表 Run 键删除失败");
+        Run($"/Delete /TN \"{LogonTaskName}\" /F");
+        RemoveRunKey();
 
         // 全部清理（或本来不存在）才算干净
-        bool clean = !RunKeyExists() && !BootTaskExists() && !LogonTaskExists();
-        if (clean)
-            Logger.Instance.Info("AUTOSTART 已卸载（开机任务 + 登录任务 + 注册表 Run 键均已清理）");
-        return clean;
+        return !RunKeyExists() && !BootTaskExists() && !LogonTaskExists();
     }
 
     // ------------------------------------------------ schtasks 封装（不抛异常）
@@ -154,9 +130,8 @@ public static class AutoStart
             key.SetValue(RunValueName, $"\"{exe}\""); // 路径含空格需带引号
             return true;
         }
-        catch (Exception ex)
+        catch
         {
-            Logger.Instance.Warn("AUTOSTART 写入注册表 Run 键失败：" + ex.Message);
             return false;
         }
     }
@@ -170,9 +145,8 @@ public static class AutoStart
             key.DeleteValue(RunValueName);
             return true;
         }
-        catch (Exception ex)
+        catch
         {
-            Logger.Instance.Warn("AUTOSTART 删除注册表 Run 键失败：" + ex.Message);
             return false;
         }
     }

@@ -52,9 +52,6 @@ internal static class Program
         // 放在单实例检查之后：真正的重复托盘实例不产生任何副作用。
         BootTakeover.Signal();
 
-        Application.ThreadException += (_, e) => Logger.Instance.Error("UI异常：" + e.Exception);
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => Logger.Instance.Error("未处理异常：" + e.ExceptionObject);
-
         ApplicationConfiguration.Initialize();
 
         // P1 修复：必须在任何控件创建之前安装 WinForms 同步上下文。
@@ -78,7 +75,7 @@ internal static class Program
         var cfgStore = new AppConfigStore();
         var credStore = new CredentialStore();
         var auth = new PortalAuthProvider(cfgStore.Load);
-        var coord = new Coordinator(auth, cfgStore, credStore);
+        using var coord = new Coordinator(auth, cfgStore, credStore);
 
         using var dlg = new SettingsForm(cfgStore, coord);
         dlg.Show();
@@ -96,7 +93,6 @@ internal static class Program
         string? dir = Path.GetDirectoryName(full);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         bmp.Save(full, ImageFormat.Png);
-        Logger.Instance.Info("SHOTDLG 已保存：" + full);
     }
 
     /// <summary>
@@ -107,13 +103,6 @@ internal static class Program
     /// </summary>
     private static void RunBootMode(string dataDir)
     {
-        // 必须在任何人触碰 Logger 之前设置：Logger 单例构造时读它决定日志目录
-        Environment.SetEnvironmentVariable(
-            "HFNUautologin_DataDir", dataDir, EnvironmentVariableTarget.Process);
-
-        AppDomain.CurrentDomain.UnhandledException +=
-            (_, e) => Logger.Instance.Error("BOOT 未处理异常：" + e.ExceptionObject);
-
         try
         {
             var cfgStore = new AppConfigStore(dataDir);
@@ -121,24 +110,19 @@ internal static class Program
             var auth = new PortalAuthProvider(cfgStore.Load);
             using var coord = new Coordinator(auth, cfgStore, credStore, allowHotspot: false);
 
-            // 版本号派生自 csproj InformationalVersion（带 "+<提交哈希>" 后缀，需截断）
-            Logger.Instance.Info($"BOOT 开机模式启动 v{Application.ProductVersion.Split('+')[0]}，数据目录={dataDir}");
-
             using var takeover = BootTakeover.OpenOrCreate();
             takeover.Reset(); // 清掉历史残留信号：刚启动的实例不应立即退出
 
-            coord.Start();
             if (!cfgStore.Load().AutoLogin)
                 coord.Pause(); // 与托盘实例一致：尊重「自动登录」开关
+            coord.Start();
 
             takeover.WaitOne(); // 阻塞直到托盘实例接管（或进程被系统结束）
 
-            coord.Dispose();
-            Logger.Instance.Info("BOOT 已被交互实例接管，后台实例退出");
         }
-        catch (Exception ex)
+        catch
         {
-            try { Logger.Instance.Error("BOOT 致命异常，后台实例退出：" + ex); } catch { }
+            Environment.ExitCode = 1;
         }
     }
 
@@ -155,7 +139,7 @@ internal static class Program
         var cfgStore = new AppConfigStore();
         var credStore = new CredentialStore();
         var auth = new PortalAuthProvider(cfgStore.Load);
-        var coord = new Coordinator(auth, cfgStore, credStore);
+        using var coord = new Coordinator(auth, cfgStore, credStore);
 
         using var win = new MainWindow(coord, auth, cfgStore, credStore, tray);
         win.Show();
@@ -175,6 +159,5 @@ internal static class Program
         string? dir = Path.GetDirectoryName(full);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         bmp.Save(full, ImageFormat.Png);
-        Logger.Instance.Info("SHOT 已保存：" + full);
     }
 }

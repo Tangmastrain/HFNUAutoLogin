@@ -48,7 +48,6 @@ internal static class AppIcon
         if (n < 16) n = 16;
         if (n > 64) n = 64;
         _size = n;
-        Logger.Instance.Info($"图标：托盘基准尺寸 {n}x{n}px");
         return n;
     }
 
@@ -66,18 +65,10 @@ internal static class AppIcon
         try
         {
             using var st = typeof(AppIcon).Assembly.GetManifestResourceStream(ResName);
-            if (st is null)
-            {
-                Logger.Instance.Warn($"图标：嵌入资源 {ResName} 未找到，回退系统图标");
-                return null;
-            }
-            var ico = new Icon(st, new Size(size, size));
-            Logger.Instance.Info($"图标：嵌入校徽 {size}x{size} 帧加载成功");
-            return ico;
+            return st is null ? null : new Icon(st, new Size(size, size));
         }
-        catch (Exception ex)
+        catch
         {
-            Logger.Instance.Warn($"图标：嵌入校徽 {size}x{size} 帧加载失败，回退系统图标：{ex.GetType().Name}: {ex.Message}");
             return null;
         }
     }
@@ -94,9 +85,8 @@ internal static class AppIcon
             if (status.StartsWith("登录失败")) return _fail ??= Tint(ColorFail);
             return _idle ??= Tint(ColorIdle);
         }
-        catch (Exception ex)
+        catch
         {
-            Logger.Instance.Warn($"图标：状态角标绘制失败，回退系统图标：{ex.GetType().Name}: {ex.Message}");
             return SystemIcons.Application;
         }
     }
@@ -115,9 +105,8 @@ internal static class AppIcon
             if (st is null) return null;
             return new Icon(st, SystemInformation.IconSize);
         }
-        catch (Exception ex)
+        catch
         {
-            Logger.Instance.Warn("图标：窗口图标加载失败：" + ex.Message);
             return null;
         }
     }

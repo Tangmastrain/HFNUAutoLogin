@@ -7,7 +7,7 @@ namespace CampusAutoLogin.UI;
 
 /// <summary>
 /// 托盘常驻宿主：NotifyIcon + MainWindow（程序的脸面）。
-/// 托盘单击/双击 = 弹主窗口；菜单：打开主界面 / 立即登录 / 断开连接 / 高级设置 / 查看日志 / 退出。
+/// 托盘单击/双击 = 弹主窗口；菜单：打开主界面 / 立即登录 / 断开连接 / 高级设置 / 退出。
 /// 主窗口 X / Alt+F4 只隐藏，真正退出走「退出」菜单。
 /// </summary>
 public sealed class TrayContext : ApplicationContext
@@ -51,16 +51,14 @@ public sealed class TrayContext : ApplicationContext
             if (e.Button == MouseButtons.Left && e.Clicks == 1) _main.ShowMain();
         };
 
-        // 版本号派生自 csproj InformationalVersion（带 "+<提交哈希>" 后缀，需截断）
-        Logger.Instance.Info($"启动完成 v{Application.ProductVersion.Split('+')[0]}，模式=托盘常驻，hideOnStartup={cfg.HideOnStartup}");
-        _coord.Start();
         if (!cfg.AutoLogin)
             _coord.Pause(); // 上次关闭时关了自动登录 → 本次启动保持暂停
+        _coord.Start();
 
         // v2.0.3 自启自检（取代 v2.0.2 的「升级迁移」判定）：cfg.AutoStart 为真时，每次启动都
         // 核对三条自启轨道（开机任务 / 登录任务 / 注册表 Run 键）。旧逻辑只在「已有登录轨道、
         // 只差开机轨道」时才补装，三轨被整体清除后返回 false → 开机自启静默失效（2026-10-16 实测：
-        // 任务被清、config 仍为 true、启动无任何补装动作、日志零记录）。改为缺失即重建。
+        // 任务被清、config 仍为 true、启动无任何补装动作）。改为缺失即重建。
         // 静默后台执行，绝不阻塞 UI。
         _ = Task.Run(() =>
         {
@@ -76,10 +74,6 @@ public sealed class TrayContext : ApplicationContext
                 if (!anyInstalled || bootMissing)
                 {
                     bool ok = AutoStart.Install(cfg.StartupDelaySec);
-                    if (!anyInstalled)
-                        Logger.Instance.Info(ok
-                            ? "AUTOSTART 自检：三条自启轨道均缺失，已重建"
-                            : "AUTOSTART 自检：三条自启轨道均缺失，且重建失败（三轨均不可用）");
 
                     bool bootOk = AutoStart.BootTrackInstalled;
                     if (ok && (bootOk || !anyInstalled))
@@ -90,15 +84,11 @@ public sealed class TrayContext : ApplicationContext
 
                 // 开机轨道在但机器域凭据副本丢失 → SYSTEM 实例解不开密码，静默补一份（幂等）
                 if (AutoStart.BootTaskExists() && !_credStore.BootCopyExists())
-                {
-                    bool credOk = _credStore.WriteBootCopy();
-                    Logger.Instance.Info("AUTOSTART 开机轨道在但机器域凭据副本缺失，"
-                        + (credOk ? "已补导出" : "补导出失败（未保存密码？）"));
-                }
+                    _credStore.WriteBootCopy();
             }
-            catch (Exception ex)
+            catch
             {
-                Logger.Instance.Warn("AUTOSTART 自检异常：" + ex.Message);
+                // 自启修复失败时，托盘监控仍可继续使用。
             }
         });
 
@@ -118,7 +108,6 @@ public sealed class TrayContext : ApplicationContext
         menu.Items.Add("断开连接", null, async (_, _) => await _coord.LogoutAsync());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("高级设置", null, (_, _) => ShowAdvancedSettings());
-        menu.Items.Add("查看日志", null, (_, _) => Logger.OpenLogFolder());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => ExitApp());
         return menu;
@@ -173,7 +162,6 @@ public sealed class TrayContext : ApplicationContext
         _icon.Dispose();
         _main.Dispose(); // 直接 Dispose（不走 FormClosing，不会被「隐藏到托盘」拦截）
         _coord.Dispose();
-        Logger.Instance.Info("程序退出");
         AppIcon.DisposeCache();
         ExitThread();
     }

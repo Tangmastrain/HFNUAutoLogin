@@ -2,7 +2,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using CampusAutoLogin.Core;
-using CampusAutoLogin.Platform;
 
 namespace CampusAutoLogin.Storage;
 
@@ -116,9 +115,8 @@ public sealed class CredentialStore
             File.WriteAllText(Path.Combine(_dir, BootFile), JsonSerializer.Serialize(dto));
             return true;
         }
-        catch (Exception ex)
+        catch
         {
-            Logger.Instance.Warn("BOOT 凭据副本导出失败：" + ex.Message);
             return false;
         }
     }

@@ -1,6 +1,5 @@
 using System.Text.Json;
 using CampusAutoLogin.Core;
-using CampusAutoLogin.Platform;
 
 namespace CampusAutoLogin.Storage;
 
@@ -45,10 +44,9 @@ public sealed class AppConfigStore
             File.WriteAllText(tmp, JsonSerializer.Serialize(cfg, JsonOpts));
             File.Move(tmp, _path, true); // 原子替换
         }
-        catch (Exception ex)
+        catch
         {
-            // 文件被占用（杀软扫描等）不应把异常冒泡到 UI 事件，记日志即可
-            Logger.Instance.Warn("配置保存失败：" + ex.Message);
+            // 文件被占用时保留现有配置。
         }
     }
 }

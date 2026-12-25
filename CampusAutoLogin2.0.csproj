@@ -6,8 +6,8 @@
          （Microsoft.Windows.SDK.NET.dll 约 23.7MB），而该投影只被「自动开热点」的 WinRT 调用用到。
          热点改为调用系统自带 PowerShell 的 WinRT 支持后不再需要，TFM 退回 net8.0-windows。 -->
     <TargetFramework>net8.0-windows</TargetFramework>
-    <!-- 高分辨率适配：PerMonitorV2 逐显示器 DPI 感知，配合 app.manifest 的 dpiAwareness 声明。
-         各窗体 AutoScaleMode.Dpi 按实际 DPI 缩放，高分屏不再被 DWM 位图拉伸模糊。 -->
+    <!-- WinForms 在 ApplicationConfiguration.Initialize() 中启用 PerMonitorV2。
+         各窗体使用 AutoScaleMode.Dpi 按所在显示器的 DPI 缩放。 -->
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <!-- v3.0.2：原 SupportedOSPlatformVersion=10.0.17763.0 会要求 TargetPlatformVersion≥10
          → 又把 Windows SDK 投影引回来。net8.0-windows 的默认 TPV 7.0 即可（只是 CA1416 分析器用）。
@@ -18,7 +18,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>HFNUautologin</AssemblyName>
     <RootNamespace>CampusAutoLogin</RootNamespace>
-    <Version>3.0.3</Version>
+    <Version>4.0</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <!-- v2.0.4：以管理员身份运行的清单直接编译进 exe（替代绑定路径的注册表 RUNASADMIN） -->
     <ApplicationManifest>app.manifest</ApplicationManifest>

@@ -169,8 +169,6 @@ public sealed class SettingsForm : Form
         cfg.StartupDelaySec = (int)_numDelay.Value;
         _cfgStore.Save(cfg);
 
-        Logger.Instance.Info(
-            $"高级设置已保存 host={cfg.PortalHost} interval={cfg.CheckIntervalSec}s");
 
         _coord.RefreshConfig(); // 新检测间隔立即生效（不改变暂停状态）
         Close();

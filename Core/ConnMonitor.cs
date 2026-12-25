@@ -83,7 +83,7 @@ public static class ConnMonitor
         }
         // v3.0.3：只有调用方真的取消（ct）才向上抛。HttpClient.Timeout 抛的 TaskCanceledException
         // 也是 OperationCanceledException —— 断网时探测地址整夜超时，若把它抛出去，调度循环会在
-        // 「IsOnlineAsync 超时 → 退避 → 再超时」里打转，永远走不到 LoginAsync（12-16 夜间的日志）。
+        // 「IsOnlineAsync 超时 → 退避 → 再超时」里打转，永远走不到 LoginAsync。
         // 超时只说明「探测不到」→ 换备用探测；都不行就 return false（= 未联网）→ 走登录流程。
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { /* 换备用探测 */ }

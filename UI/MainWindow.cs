@@ -174,7 +174,7 @@ public sealed class MainWindow : Form
         var cfg = _cfgStore.Load();
         _txtUser.Text = cfg.Username;
 
-        // 已记住的密码回填输入框（明文仅驻内存，不落盘、不写日志）
+        // 已记住的密码回填输入框（明文仅驻内存）
         var cred = _credStore.Load();
         if (cred is not null && cred.Username == cfg.Username)
             _txtPass.Text = cred.Password;
@@ -230,13 +230,10 @@ public sealed class MainWindow : Form
 
         var btnClose = TitleButton("\uE8BB", danger: true); // ✕（Hover 系统红）
         btnClose.Click += (_, _) => HideToTray();
-        var btnLog = TitleButton("\uEA8F");                 // 🔔 日志
-        btnLog.Click += (_, _) => Logger.OpenLogFolder();
         var btnSettings = TitleButton("\uE713");            // ⚙ 设置
         btnSettings.Click += (_, _) => ShowAdvancedSettings();
 
         buttons.Controls.Add(btnClose);
-        buttons.Controls.Add(btnLog);
         buttons.Controls.Add(btnSettings);
 
         bar.Controls.Add(lblTitle);
@@ -524,7 +521,6 @@ public sealed class MainWindow : Form
             {
                 _credStore.Delete();
                 _txtPass.Clear();
-                Logger.Instance.Info("已取消保存密码，删除本地凭据");
                 ShowHint("已清除已保存的密码");
             }
         };
@@ -613,7 +609,6 @@ public sealed class MainWindow : Form
         try
         {
             var r = await _auth.LoginAsync(new Credential(user, pass), CancellationToken.None);
-            Logger.Instance.Info("手动登录：" + (r.Success ? "成功" : $"失败[{r.FailureKind}] {r.Message}"));
             if (r.Success)
             {
                 var cfg = _cfgStore.Load();
@@ -818,25 +813,18 @@ public sealed class MainWindow : Form
     }
 
     /// <summary>
-    /// Win11 圆角窗口（设计稿为圆角）。Win10 及更早 DwmSetWindowAttribute 返回错误码，
-    /// 忽略即可；全程 try/catch，绝不影响启动。
-    /// 注：DrawToBitmap 截的是窗口内容位图，不含 DWM 合成层的实际圆角裁剪，故截图上圆角不可见，
-    /// 是否生效以返回的 HRESULT 为准（记入日志）。
+    /// 在支持该属性的系统上启用 DWM 圆角。DrawToBitmap 只截取窗口内容。
     /// </summary>
     private void TryEnableRoundedCorners()
     {
         try
         {
             int pref = DwmWindowCornerPreferenceRound;
-            int hr = DwmSetWindowAttribute(Handle, DwmwaWindowCornerPreference, ref pref, sizeof(int));
-            if (hr == 0)
-                Logger.Instance.Info("圆角窗口已启用（DWM_WINDOW_CORNER_PREFERENCE=ROUND）");
-            else
-                Logger.Instance.Info($"圆角窗口属性未生效（HRESULT=0x{hr:X8}，Win10 及更早属正常，不影响启动）");
+            _ = DwmSetWindowAttribute(Handle, DwmwaWindowCornerPreference, ref pref, sizeof(int));
         }
-        catch (Exception ex)
+        catch
         {
-            Logger.Instance.Info("圆角窗口设置跳过：" + ex.Message);
+            // 圆角是可选效果，调用失败时按系统默认样式显示。
         }
     }
 

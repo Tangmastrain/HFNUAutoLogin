@@ -1,6 +1,6 @@
 namespace CampusAutoLogin.Core;
 
-/// <summary>登录凭据。密码只在内存中短暂存在，绝不落盘明文、绝不写日志。</summary>
+/// <summary>登录凭据。保存时用 DPAPI 加密密码。</summary>
 public sealed record Credential(string Username, string Password);
 
 /// <summary>失败分类：网络类可重试，业务类（密码错误等）不得重试（防止账号锁定）。</summary>

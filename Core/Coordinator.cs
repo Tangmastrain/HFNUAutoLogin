@@ -17,15 +17,15 @@ public sealed class Coordinator : IDisposable
     private readonly CredentialStore _creds;
     private readonly RetryPolicy _retry = new();
 
-    private readonly object _sigLock = new();
+    private readonly object _stateLock = new();
     private TaskCompletionSource _signal = NewSignal();
 
-    private CancellationTokenSource _cts = new();
-    private CancellationTokenSource _authCts = new(); // 取消在途登录（注销前调用，防止登录把会话拉回）
+    private readonly CancellationTokenSource _cts = new();
+    private CancellationTokenSource? _activeCycle;
     private Task? _loop;
-    private volatile bool _paused;
-    private volatile bool _runOnce;        // 单次执行请求（立即登录）：暂停态下也跑一轮，之后回到暂停
-    private volatile bool _pauseAnnounced; // 已播报「自动登录已暂停」；注销等终态文案置 true 防覆盖
+    private bool _paused;
+    private bool _runOnce;        // 单次执行请求（立即登录）：暂停态下也跑一轮，之后回到暂停
+    private bool _pauseAnnounced; // 已播报「自动登录已暂停」；注销等终态文案置 true 防覆盖
     private bool _disposed;
 
     private volatile string _currentStatus = "";
@@ -66,8 +66,11 @@ public sealed class Coordinator : IDisposable
     /// <summary>恢复自动登录并立即执行一次检测（「自动登录」开关开启时调用）。</summary>
     public void TriggerNow()
     {
-        _paused = false;
-        Wake();
+        lock (_stateLock)
+        {
+            _paused = false;
+            _signal.TrySetResult();
+        }
     }
 
     /// <summary>
@@ -76,8 +79,11 @@ public sealed class Coordinator : IDisposable
     /// </summary>
     public void RunOnceNow()
     {
-        _runOnce = true;
-        Wake();
+        lock (_stateLock)
+        {
+            _runOnce = true;
+            _signal.TrySetResult();
+        }
     }
 
     /// <summary>仅唤醒调度循环以应用新配置（高级设置保存后调用）；暂停状态下无副作用。</summary>
@@ -90,12 +96,19 @@ public sealed class Coordinator : IDisposable
         MaybeStartHotspot();
     }
 
-    /// <summary>暂停自动登录（托盘菜单「断开连接」/ 主窗口「自动登录」开关关闭后调用）。</summary>
-    public void Pause()
+    /// <summary>暂停自动登录，并取消正在进行的检测或登录。</summary>
+    public void Pause() => PauseCycle(announcePause: true);
+
+    private void PauseCycle(bool announcePause)
     {
-        _paused = true;
-        _pauseAnnounced = false;
-        Wake(); // 唤醒循环以便其进入暂停等待
+        lock (_stateLock)
+        {
+            _paused = true;
+            _runOnce = false;
+            _pauseAnnounced = !announcePause;
+            _activeCycle?.Cancel();
+            _signal.TrySetResult();
+        }
     }
 
     /// <summary>
@@ -104,23 +117,12 @@ public sealed class Coordinator : IDisposable
     /// </summary>
     public async Task<AuthResult> LogoutAsync()
     {
-        // 先暂停再取消：循环读到 _paused=true 后即进入暂停等待，不会再发起登录
-        _paused = true;
-        _pauseAnnounced = true; // 终态文案（已断开/注销失败）由本方法负责展示，循环不得用「自动登录已暂停」覆盖
-        Wake();
-        CancelInFlightLogin();
+        PauseCycle(announcePause: false); // 由注销流程更新状态文案
 
         SetStatus("正在注销…");
         var r = await _auth.LogoutAsync(CancellationToken.None);
-        Logger.Instance.Info("LOGOUT " + r.Message);
         SetStatus(r.Success ? "已断开" : "注销失败：" + r.Message);
         return r;
-    }
-
-    private void CancelInFlightLogin()
-    {
-        _authCts.Cancel();
-        _authCts = new CancellationTokenSource();
     }
 
     private static TaskCompletionSource NewSignal() =>
@@ -128,7 +130,7 @@ public sealed class Coordinator : IDisposable
 
     private void Wake()
     {
-        lock (_sigLock) _signal.TrySetResult();
+        lock (_stateLock) _signal.TrySetResult();
     }
 
     // ------------------------------------------------ 事件钩子
@@ -150,26 +152,29 @@ public sealed class Coordinator : IDisposable
         SetStatus("正在检测…");
         while (!ct.IsCancellationRequested)
         {
-            // 每轮迭代从当前 _authCts 建关联令牌：注销时可立刻取消在途登录。
-            // 必须建在读取 _paused 之前 —— 否则存在「循环刚过暂停检查、注销又发生」的窗口，
-            // 新建的令牌将无法被取消。
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _authCts.Token);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var authCt = linked.Token;
-            bool oneShot = _runOnce; // 单次执行请求（catch 里也要用 → 提到 try 外）
-            string stage = "CONN 检测"; // 当前阶段（仅供超时日志定位用，v3.0.3）
+            bool oneShot;
+            bool paused;
+            bool announcePause;
+            lock (_stateLock)
+            {
+                // 登记可取消的检测周期和读取暂停状态必须一起完成。
+                _activeCycle = linked;
+                oneShot = _runOnce;
+                _runOnce = false;
+                paused = _paused && !oneShot;
+                announcePause = paused && !_pauseAnnounced;
+                if (announcePause) _pauseAnnounced = true;
+            }
             try
             {
-                if (_paused && !oneShot)
+                if (paused)
                 {
-                    if (!_pauseAnnounced)
-                    {
-                        SetStatus("自动登录已暂停");
-                        _pauseAnnounced = true;
-                    }
-                    await WaitAsync(Timeout.Infinite, ct); // 等待 TriggerNow
+                    if (announcePause) SetStatus("自动登录已暂停");
+                    await WaitAsync(Timeout.Infinite, ct);
                     continue;
                 }
-                _runOnce = false;
 
                 // v3.0.3：连通性探测超时（HttpClient.Timeout → TaskCanceledException）不等于「注销取消」。
                 // 断网夜里探测地址可能整夜超时 —— 若让它冒到外层 catch 只做退避，就会永远卡在
@@ -178,24 +183,19 @@ public sealed class Coordinator : IDisposable
                 bool online;
                 try
                 {
-                    online = await ConnMonitor.IsOnlineAsync(ct);
+                    online = await ConnMonitor.IsOnlineAsync(authCt);
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested && !authCt.IsCancellationRequested)
                 {
-                    _log("CONN 连通性探测超时，按未联网处理，继续尝试登录");
                     online = false;
                 }
-
-                stage = "CONN 认证态确认";
 
                 // 防假在线：部分校园网对连通性探测地址放行/伪造 204，未认证时也会判「在线」。
                 // 已连接 = 真联网 且 通过认证态确认（劫持特征 或 HTTPS 真外网确认失败 → 走登录流程）。
                 if (online && !await _auth.IsPortalAuthenticatedAsync(authCt))
-                {
-                    _log("CONN 探测通过但未通过认证态确认（AC 劫持 / 无法确认 HTTPS 真外网），转入登录流程");
                     online = false;
-                }
 
+                authCt.ThrowIfCancellationRequested();
                 if (online)
                 {
                     _retry.Reset();
@@ -215,18 +215,19 @@ public sealed class Coordinator : IDisposable
                     continue;
                 }
 
+                authCt.ThrowIfCancellationRequested();
                 SetStatus("正在登录…");
-                stage = "AUTH 登录";
                 var r = await _auth.LoginAsync(cred, authCt);
-                _log(r.Success ? $"AUTH 登录成功" : $"AUTH 失败[{r.FailureKind}] {r.Message}");
+                authCt.ThrowIfCancellationRequested();
 
                 if (r.Success)
                 {
                     // Portal 应答成功≠真联网：若 AC 仍在劫持（探测地址被放行的假在线场景），
                     // 按网络类失败退避重试，不得显示「已连接」
-                    if (!await _auth.IsPortalAuthenticatedAsync(authCt))
+                    bool authenticated = await _auth.IsPortalAuthenticatedAsync(authCt);
+                    authCt.ThrowIfCancellationRequested();
+                    if (!authenticated)
                     {
-                        _log("AUTH Portal 应答成功但未通过认证态确认（AC 劫持 / HTTPS 真外网确认失败），按未联网处理");
                         SetStatus("重试中…");
                         int wait2 = _retry.Next();
                         await CycleEndAsync(oneShot, wait2, ct);
@@ -259,22 +260,20 @@ public sealed class Coordinator : IDisposable
             {
                 if (ct.IsCancellationRequested) break; // 程序退出
                 if (authCt.IsCancellationRequested)
-                    continue; // authCt 被注销取消：回到循环顶（此时已暂停），无需处理
+                    continue; // 暂停或注销取消了本轮，重新读取调度状态
 
-                // 其余 OperationCanceledException 不是「取消」，而是 HttpClient.Timeout
-                // 抛出的 TaskCanceledException（TaskCanceledException 派生自 OperationCanceledException）。
-                // 旧代码把它错当成「注销取消」直接 continue → 不走 _retry.Next() 退避，
-                // 会以 3~8 秒的节奏空转重试、且日志一条都不记（夜间/早上网络半通时表现为「不恢复」）。
-                // 按网络类失败处理：记录 + 指数退避，和普通网络失败同一节奏。
-                _log($"ERROR 请求超时（{stage}），按网络类失败退避重试");
+                // HTTP 请求超时按普通网络故障处理，使用同样的指数退避。
                 SetStatus("重试中…");
                 await CycleEndAsync(oneShot, _retry.Next(), ct);
             }
-            catch (Exception ex)
+            catch
             {
-                _log("ERROR 调度异常：" + ex.Message);
                 try { await WaitAsync(10, ct); }
                 catch (OperationCanceledException) { break; }
+            }
+            finally
+            {
+                lock (_stateLock) _activeCycle = null;
             }
         }
     }
@@ -288,8 +287,6 @@ public sealed class Coordinator : IDisposable
         if (oneShot) return;
         await WaitAsync(seconds, ct);
     }
-
-    private void _log(string msg) => Platform.Logger.Instance.Info(msg);
 
     /// <summary>
     /// 已在线时尝试开启移动热点（fire-and-forget）。
@@ -316,9 +313,9 @@ public sealed class Coordinator : IDisposable
                 if (ok) _hotspotOkThisPeriod = true;
             });
         }
-        catch (Exception ex)
+        catch
         {
-            Logger.Instance.Warn("HOTSPOT 调度异常：" + ex.Message);
+            // 热点调度失败时继续网络监控。
         }
     }
 
@@ -334,7 +331,7 @@ public sealed class Coordinator : IDisposable
     private async Task WaitAsync(int seconds, CancellationToken ct)
     {
         Task wakeTask;
-        lock (_sigLock)
+        lock (_stateLock)
         {
             wakeTask = _signal.Task;
             if (wakeTask.IsCompleted)
@@ -360,7 +357,7 @@ public sealed class Coordinator : IDisposable
 
     private void ResetSignal(Task consumed)
     {
-        lock (_sigLock)
+        lock (_stateLock)
         {
             if (ReferenceEquals(_signal.Task, consumed))
                 _signal = NewSignal();
@@ -375,13 +372,11 @@ public sealed class Coordinator : IDisposable
         _disposed = true;
 
         try { _cts.Cancel(); } catch { }
-        try { _authCts.Cancel(); } catch { }
         NetworkChange.NetworkAvailabilityChanged -= OnNetworkChanged;
         SystemEvents.PowerModeChanged -= OnPowerMode;
 
         try { _loop?.Wait(3000); } catch { }
         _auth.Dispose();
         _cts.Dispose();
-        try { _authCts.Dispose(); } catch { }
     }
 }
